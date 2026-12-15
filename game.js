@@ -904,7 +904,7 @@ function updatePendulumLogs(dt){
     p.chainR.position.set(cx+p.ca*p.length/2, (logY+beamY)/2, cz+p.sa*p.length/2);
     p.chainR.scale.y = chainH;
 
-    if(over || jumpY > p.radius+0.3) continue;
+    if(over || onRide() || jumpY > p.radius+0.3) continue;
     const dx=player.position.x-cx, dz=player.position.z-cz;
     const u = dx*p.ca+dz*p.sa;
     if(Math.abs(u) > p.length/2+0.3) continue;
@@ -1012,7 +1012,7 @@ function updateGeysers(dt){
     } else if(t>=burstStart && t<burstEnd){
       scale = 5+Math.sin((t-burstStart)*40)*0.6; bright=1.0;
       const dist = Math.hypot(player.position.x-g.x, player.position.z-g.z);
-      if(dist<g.radius && jumpY<1.0 && !g._hitThisBurst){
+      if(onRide()){ /* 当たらない */ } else if(dist<g.radius && jumpY<1.0 && !g._hitThisBurst){
         damagePlayer(20); shakeAmt=Math.max(shakeAmt,0.5); AudioSys.hit();
         g._hitThisBurst=true;
       } else if(dist<g.radius+2.5 && jumpY>=1.0 && !g._hitThisBurst){
@@ -1033,10 +1033,10 @@ function updateGeysers(dt){
    of damage. They reset after a few seconds so you can try again or time a run across. */
 const CRUMBLE_PLATFORMS = [
   {x:-300, z:205, r:1.7, riseH:3.4},
-  {x:-296, z:222, r:1.7, riseH:3.6},
-  {x:-303, z:239, r:1.7, riseH:3.3},
-  {x:-297, z:256, r:1.7, riseH:3.7},
-  {x:-302, z:273, r:1.7, riseH:3.4},
+  {x:-299, z:210, r:1.7, riseH:3.6},
+  {x:-301, z:215, r:1.7, riseH:3.3},
+  {x:-299, z:220, r:1.7, riseH:3.7},
+  {x:-301, z:225, r:1.7, riseH:3.4},
 ];
 const crumbleMat = new THREE.MeshStandardMaterial({color:0x7a6a52, roughness:0.9, flatShading:true});
 const crumbleCrackMat = new THREE.MeshStandardMaterial({color:0x3a2f22, roughness:1, flatShading:true, emissive:0x000000});
@@ -1855,8 +1855,9 @@ function buildLavaFlow(angle, widthTop, widthBot, wobble){
   }
   geo.computeVertexNormals();
   const lavaNormalMap = coneNormalMap.clone(); lavaNormalMap.needsUpdate = true; lavaNormalMap.repeat.set(1,4);
+  const flowTex = lavaFlowTex.clone(); flowTex.needsUpdate = true;
   const mat = new THREE.MeshStandardMaterial({
-    map: lavaFlowTex, emissive:0xff5a1f, emissiveMap:lavaFlowTex, emissiveIntensity:2.6,
+    map: flowTex, emissive:0xff5a1f, emissiveMap:flowTex, emissiveIntensity:2.6,
     roughness:0.85, metalness:0, normalMap:lavaNormalMap, normalScale:new THREE.Vector2(0.5,0.5)
   });
   mat.map.repeat.set(1,4); mat.emissiveMap.repeat.set(1,4);
@@ -1946,11 +1947,12 @@ buildLavaPool(3.2, 3.8, 5.8);
 
 /* ---------- Smoke plume (particles) ---------- */
 const smokeCount = isLowPower?55:90;
+const SMOKE_BASE = volcano.position.y + 99; // 火口の高さ
 const smokeGeo = new THREE.BufferGeometry();
 const smokePos = new Float32Array(smokeCount*3);
 const smokeVel = [];
 for(let i=0;i<smokeCount;i++){
-  smokePos[i*3]=0; smokePos[i*3+1]=100+Math.random()*20; smokePos[i*3+2]=0;
+  smokePos[i*3]=0; smokePos[i*3+1]=SMOKE_BASE+Math.random()*20; smokePos[i*3+2]=0;
   smokeVel.push({x:(Math.random()-0.5)*0.6, y:0.4+Math.random()*0.5, z:(Math.random()-0.5)*0.6, life:Math.random()});
 }
 smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos,3));
@@ -2157,9 +2159,11 @@ addEventListener('keydown', e=>{
   }
 });
 addEventListener('keyup', e=>{ keys[e.code]=false; });
+// ウィンドウを離れると keyup が届かず、キーが押しっぱなしになるのを防ぐ
+addEventListener('blur', ()=>{ for(const k in keys) keys[k]=false; sprintTouch=false; jumpTouch=false; });
 
 let joyVec = {x:0,y:0};
-let sprintTouch=false;
+let sprintTouch=false, jumpTouch=false;
 let joyTouchId=null, lookTouchId=null, lookLastX=0, lookLastY=0;
 (function setupTouch(){
   const outer=document.getElementById('joyOuter'), inner=document.getElementById('joyInner');
@@ -2187,6 +2191,11 @@ let joyTouchId=null, lookTouchId=null, lookLastX=0, lookLastY=0;
   outer.addEventListener('touchcancel', endJoy);
   sprintBtn.addEventListener('touchstart', e=>{ sprintTouch=true; e.preventDefault(); }, {passive:false});
   sprintBtn.addEventListener('touchend', ()=>{ sprintTouch=false; });
+  sprintBtn.addEventListener('touchcancel', ()=>{ sprintTouch=false; });
+  const jumpBtn=document.getElementById('jumpBtn');
+  jumpBtn.addEventListener('touchstart', e=>{ jumpTouch=true; e.preventDefault(); }, {passive:false});
+  jumpBtn.addEventListener('touchend', ()=>{ jumpTouch=false; });
+  jumpBtn.addEventListener('touchcancel', ()=>{ jumpTouch=false; });
 })();
 
 // mouse-move alone rotates the view (no click/drag needed) — desktop
@@ -2206,7 +2215,7 @@ renderer.domElement.addEventListener('wheel', e=>{
 // finger-drag anywhere outside the joystick/buttons rotates the view — phones & tablets have no mouse,
 // so without this the camera could never be turned on touch devices
 function isLookExcludedTarget(t){
-  return !!(t && t.closest && t.closest('#joyOuter, #sprintBtn, #muteBtn, #startBtn, #retryBtn, #quizModal, #studyPrompt, #gameOver'));
+  return !!(t && t.closest && t.closest('#joyOuter, #sprintBtn, #jumpBtn, #muteBtn, #startBtn, #retryBtn, #quizModal, #studyPrompt, #institutePrompt, #trolleyPrompt, #veil, #gameOver'));
 }
 addEventListener('touchstart', e=>{
   if(lookTouchId!==null) return;
@@ -2235,7 +2244,7 @@ let health=100, visibility=100, distTraveled=0, elapsed=0, started=false, over=f
 let stamina=100, exhausted=false;
 let score=0, nearMissCount=0, eruptionsSurvived=0, quizCorrectCount=0;
 let eruptionActive=false, eruptionTimer=0, nextEruptionAt=22, warningTimer=0;
-let bombs=[], pumice=[];
+let bombs=[], pumice=[], pendingBombs=[];
 let shakeAmt=0;
 let jumpY=0, jumpVel=0, grounded=true;
 let fissures=[], nextFissureAt=8;
@@ -2339,13 +2348,13 @@ function spawnBomb(big){
   mesh.add(glow);
   scene.add(mesh);
   const flightTime = 1.5+Math.random()*0.9 + targetDist*0.0055;
-  bombs.push({mesh, start:performance.now(), flightTime, from:new THREE.Vector3(0,55,0),
+  bombs.push({mesh, age:0, flightTime, from:new THREE.Vector3(0,55,0),
     to:new THREE.Vector3(tx, terrainHeight(tx,tz), tz), landed:false, radius: 2.4*s, dmg: big?34:16, big, nearMissChecked:false});
 }
 const _bombScratchPos = new THREE.Vector3(); // reused every frame instead of allocating per bomb
 function updateBombs(dt, now){
   for(let i=bombs.length-1;i>=0;i--){
-    const b=bombs[i]; const t=Math.min(1,(now-b.start)/1000/b.flightTime);
+    const b=bombs[i]; b.age+=dt; const t=Math.min(1,b.age/b.flightTime);
     _bombScratchPos.lerpVectors(b.from,b.to,t);
     _bombScratchPos.y += Math.sin(Math.PI*t) * 22 * (b.big?1.3:1);
     b.mesh.position.copy(_bombScratchPos);
@@ -2517,7 +2526,7 @@ function updateFissures(dt){
       f.flame.rotation.y += dt*6;
       if(!f.hitDone){
         const dist = Math.hypot(f.x-player.position.x, f.z-player.position.z);
-        if(dist < f.radius && jumpY<1.6){
+        if(!onRide() && dist < f.radius && jumpY<1.6){
           damagePlayer(24); AudioSys.hit(); f.hitDone=true;
           shakeAmt=Math.max(shakeAmt,0.6);
         }
@@ -2615,6 +2624,7 @@ function updateOrbs(dt){
 const shockGeo = new THREE.RingGeometry(0.9,1,64);
 const surgeCloudGeo = new THREE.RingGeometry(0.5,1,64);
 function spawnShockwave(){
+  if(shockwave){ scene.remove(shockwave.mesh); scene.remove(shockwave.cloudMesh); }
   const mesh = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({color:0xffb347, transparent:true, opacity:0.75, side:THREE.DoubleSide}));
   mesh.rotation.x=-Math.PI/2; mesh.position.y=1.4;
   scene.add(mesh);
@@ -2639,6 +2649,10 @@ function updateShockwave(dt){
     shakeAmt = Math.max(shakeAmt, closeness*0.55);
     vignette.style.boxShadow = `inset 0 0 200px 50px rgba(255,90,20,${(closeness*0.32).toFixed(3)})`;
     if(closeness>0.7 && Math.random()<0.05) AudioSys.crackle();
+    shockwave.tinted = true;
+  } else if(shockwave.tinted){
+    shockwave.tinted = false;
+    vignette.style.boxShadow = 'inset 0 0 0 0 rgba(255,0,0,0)';
   }
 
   if(gap<=4 && gap>-15 && jumpY<1.6){
@@ -2800,6 +2814,7 @@ function openQuiz(){
   });
 }
 function answerQuiz(correct){
+  quizOptionsEl.querySelectorAll('button').forEach(b=>{ b.disabled=true; });
   studyCooldownUntil = elapsed + 40;
   if(correct){
     volcanoPower = Math.max(1, volcanoPower-0.45);
@@ -2813,20 +2828,25 @@ function answerQuiz(correct){
   }
   setTimeout(()=>{ quizOpen=false; quizModalEl.classList.remove('show'); }, 1300);
 }
-addEventListener('keydown', e=>{
-  if(e.code==='KeyE' && nearStudyRoom && !quizOpen && elapsed>=studyCooldownUntil && started && !over){
+// Eキーと、画面の案内をタップした場合の共通処理
+function interact(){
+  if(nearStudyRoom && !quizOpen && elapsed>=studyCooldownUntil && started && !over){
     openQuiz();
   }
-  if(e.code==='KeyE' && nearInstitute && !ropewayActive && started && !over){
+  if(nearInstitute && !ropewayActive && started && !over){
     ropewayActive=true; ropewayPhase='up'; ropewayT=0; grounded=false;
     showToast('ロープウェイに乗車！', '#8fd0ff');
     AudioSys.whoosh(ROPEWAY_UP_DURATION*0.6);
   }
-  if(e.code==='KeyE' && nearTrolley && !trolleyActive && !trolleyUsed && started && !over){
+  if(nearTrolley && !trolleyActive && !trolleyUsed && started && !over){
     trolleyActive=true; trolleyT=0; trolleyUsed=true; grounded=false;
     showToast('トロッコ出発！', '#ffd23f');
     AudioSys.whoosh(TROLLEY_DURATION);
   }
+}
+addEventListener('keydown', e=>{ if(e.code==='KeyE') interact(); });
+['studyPrompt','institutePrompt','trolleyPrompt'].forEach(id=>{
+  document.getElementById(id).addEventListener('click', interact);
 });
 const institutePromptEl = document.getElementById('institutePrompt');
 const trolleyPromptEl = document.getElementById('trolleyPrompt');
@@ -2929,7 +2949,7 @@ function triggerEruption(){
   // capped so a maxed-out volcanoPower (up to x3) can't push this into the 70+ bombs it used to
   // reach — that many landings in a few seconds was the other big source of the eruption lag
   const burstCount = Math.min(40, Math.round(20 * volcanoPower));
-  for(let i=0;i<burstCount;i++) setTimeout(()=>spawnBomb(true), i*90);
+  for(let i=0;i<burstCount;i++) pendingBombs.push(elapsed+i*0.09);
 }
 function endEruption(){
   eruptionActive=false;
@@ -2963,6 +2983,7 @@ function updateHUD(){
 
 function endGame(win){
   over = true; started=false;
+  AudioSys.setIntensity(0);
   const finalScore = currentScore() + (win ? 500 : 0);
   document.getElementById('goTitle').textContent = win ? '避難成功！' : '力尽きた…';
   document.getElementById('goDist').textContent = Math.round(Math.max(0,distTraveled-START_DIST));
@@ -2977,15 +2998,16 @@ function endGame(win){
 function updateObstacleBonuses(px,pz){
   for(const ob of OBSTACLE_ZONES){
     const {u,v} = zoneLocal(px,pz,ob);
-    if(ob.type==='ravine' && !ob.cleared && u>ob.rx*0.95 && Math.abs(v)<ob.rz){
+    if(ob.type!=='stairs' && u<-ob.rx*0.5 && u>-ob.rx*1.6 && Math.abs(v)<ob.rz) ob.entered = true; // 手前側から入ったか
+    if(ob.type==='ravine' && !ob.cleared && ob.entered && u>ob.rx*0.95 && u<ob.rx*1.6 && Math.abs(v)<ob.rz){
       ob.cleared = true;
       registerNearMiss(45);
       showToast('谷を渡りきった！', '#ffe27a');
-    } else if(ob.type==='stairs' && !ob.reached && u>ob.rx*0.85 && Math.abs(v)<ob.rz*0.6){
+    } else if(ob.type==='stairs' && !ob.reached && u>ob.rx*0.85 && u<=ob.rx+2 && Math.abs(v)<ob.rz*0.6){
       ob.reached = true;
       score += 60;
       showToast('見晴らし台に到達！ボーナス', '#ffe27a');
-    } else if(ob.type==='stones' && !ob.cleared && u>ob.rx*0.9 && Math.abs(v)<ob.rz){
+    } else if(ob.type==='stones' && !ob.cleared && ob.entered && u>ob.rx*0.9 && u<ob.rx*1.6 && Math.abs(v)<ob.rz){
       ob.cleared = true;
       registerNearMiss(50);
       showToast('飛び石を渡りきった！', '#ffe27a');
@@ -2993,7 +3015,11 @@ function updateObstacleBonuses(px,pz){
   }
 }
 
+// 乗り物で移動中は地面のギミックに当たらない
+function onRide(){ return ziplineActive||swingActive||ropewayActive||trolleyActive; }
+
 function movePlayer(dt){
+  blobShadow.visible = !onRide();
   if(ziplineActive){
     ziplineT += dt/ZIP_DURATION;
     const t = Math.min(1, ziplineT);
@@ -3185,8 +3211,8 @@ function movePlayer(dt){
   if(distFromCenter>maxR){ const k=maxR/distFromCenter; player.position.x*=k; player.position.z*=k; }
   if(distFromCenter<CRATER_WALL_R){ const k=CRATER_WALL_R/Math.max(distFromCenter,0.01); player.position.x*=k; player.position.z*=k; }
 
-  // jump (Space) - simple gravity arc, used to clear fissures/lava cracks
-  const jumpPressed = !!keys['Space'];
+  // jump (Space / ジャンプボタン) - simple gravity arc, used to clear fissures/lava cracks
+  const jumpPressed = !!keys['Space'] || jumpTouch;
   if(jumpPressed && !jumpPressedLast && grounded){
     jumpVel = 6.4; grounded=false;
   }
@@ -3198,22 +3224,31 @@ function movePlayer(dt){
     showToast('スプリング発射！', '#7bffe0');
     AudioSys.boing();
   }
+  // jumpY は地面からの高さ。崩れる足場の上では「足場の上面 - 地面」が床の高さになる
+  let gy = terrainHeight(player.position.x, player.position.z);
+  const plat = crumblePlatformAt(player.position.x, player.position.z);
+  const platH = plat ? plat.baseY + 0.25 - gy : 0;
+  let standingOnCrumble = null;
+  if(grounded){
+    if(plat){ jumpY = platH; standingOnCrumble = plat; }
+    else if(jumpY>0.6){ grounded=false; jumpVel=0; } // 足場の端から踏み外した
+    else jumpY = 0;
+  }
   if(!grounded){
+    const prevY = jumpY;
     jumpVel -= 18*dt;
     jumpY += jumpVel*dt;
-    if(jumpY<=0){
-      jumpY=0;
+    const onPlat = plat && jumpVel<=0 && prevY>=platH-0.3 && jumpY<=platH;
+    if(onPlat || jumpY<=0){
       const hardLanding = jumpVel < -7;
+      jumpY = onPlat ? platH : 0;
+      standingOnCrumble = onPlat ? plat : null;
       jumpVel=0; grounded=true;
       AudioSys.land(hardLanding);
     }
   }
-
-  const standingOnCrumble = grounded ? crumblePlatformAt(player.position.x, player.position.z) : null;
   updateCrumblePlatforms(dt, standingOnCrumble);
 
-  let gy = terrainHeight(player.position.x, player.position.z);
-  if(standingOnCrumble && standingOnCrumble.state!=='gone') gy = standingOnCrumble.baseY;
   const targetY = gy + jumpY;
   if(grounded){
     // snap fast enough that stepping onto a stone/stair/bridge never looks like sinking into it,
@@ -3223,10 +3258,12 @@ function movePlayer(dt){
     player.position.y += (targetY - player.position.y)*Math.min(1,dt*followSpeed);
   } else player.position.y = targetY;
 
-  blobShadow.position.set(player.position.x, gy+0.04, player.position.z);
-  const shadowShrink = Math.max(0.3, 1 - jumpY*0.5);
+  const floorY = (plat && jumpY>=platH-0.05) ? platH : 0;
+  const airH = Math.max(0, jumpY-floorY);
+  blobShadow.position.set(player.position.x, gy+floorY+0.04, player.position.z);
+  const shadowShrink = Math.max(0.3, 1 - airH*0.5);
   blobShadow.scale.set(0.7*shadowShrink, 0.7*shadowShrink, 1);
-  blobShadow.material.opacity = Math.max(0.12, 0.55 - jumpY*0.35);
+  blobShadow.material.opacity = Math.max(0.12, 0.55 - airH*0.35);
 
   updateObstacleBonuses(player.position.x, player.position.z);
   // the evacuation distance is always your CURRENT straight-line distance from the volcano —
@@ -3278,9 +3315,9 @@ function updateCamera(dt){
   let sx=0, sy=0;
   if(shakeAmt>0.001){
     sx=(Math.random()-0.5)*shakeAmt*1.2; sy=(Math.random()-0.5)*shakeAmt*1.2;
-    shakeAmt *= 0.9;
+    shakeAmt *= Math.pow(0.9, dt*60);
   }
-  camera.position.set(camX+sx, baseY+sy, camZ);
+  camera.position.set(camX+sx, Math.max(baseY+sy, terrainHeight(camX+sx, camZ)+0.6), camZ);
   const lookTarget = new THREE.Vector3(player.position.x, player.position.y+1.3, player.position.z);
   camera.lookAt(lookTarget);
 }
@@ -3336,14 +3373,14 @@ function animate(now){
   if(eruptionActive){
     eruptionTimer += dt;
     AudioSys.setIntensity(1);
-    if(Math.random()<0.06*volcanoPower*diffMul) spawnBomb(true);
-    if(Math.random()<0.01) spawnLightning();
+    if(Math.random()<0.06*volcanoPower*diffMul*dt*60) spawnBomb(true);
+    if(Math.random()<0.6*dt) spawnLightning();
     if(eruptionTimer>7.5) endEruption();
   } else {
     AudioSys.setIntensity(Math.max(0, 1-(nextEruptionAt-elapsed)/6));
-    if(Math.random()<(0.02+dt*0.4)*volcanoPower*diffMul) spawnBomb(false);
+    if(Math.random()<1.6*dt*volcanoPower*diffMul) spawnBomb(false);
   }
-  if(Math.random()<0.01) spawnPumice();
+  if(Math.random()<0.6*dt) spawnPumice();
 
   if(elapsed>=nextFissureAt){ spawnFissure(); nextFissureAt = elapsed + Math.max(2.2,(4.5 + Math.random()*3.5 - (eruptionActive?1.5:0))/diffMul); }
   if(elapsed>=nextOrbAt){ spawnOrb(); nextOrbAt = elapsed + 9 + Math.random()*6; }
@@ -3376,6 +3413,7 @@ function animate(now){
   if(!quizOpen) movePlayer(dt);
   updateCamera(dt);
   if(!quizOpen){
+  while(pendingBombs.length && pendingBombs[0]<=elapsed){ pendingBombs.shift(); spawnBomb(true); }
   updateBombs(dt, now);
   updateLavaBursts(dt);
   updateAshPuffs(dt);
@@ -3413,8 +3451,8 @@ function animate(now){
     sPos.setY(i, sPos.getY(i)+v.y*dt*3*(eruptionActive?2.2:1));
     sPos.setZ(i, sPos.getZ(i)+v.z*dt*3);
     v.life += dt*0.2;
-    if(v.life>1 || sPos.getY(i)>180){
-      sPos.setX(i,(Math.random()-0.5)*14); sPos.setY(i,100); sPos.setZ(i,(Math.random()-0.5)*14);
+    if(v.life>1 || sPos.getY(i)>SMOKE_BASE+80){
+      sPos.setX(i,(Math.random()-0.5)*14); sPos.setY(i,SMOKE_BASE); sPos.setZ(i,(Math.random()-0.5)*14);
       v.life=0;
     }
   }
@@ -3453,7 +3491,7 @@ function animate(now){
   updateFlameJet(now);
   updateRimEmbers(dt, now);
 
-  if(distFromVolcano > GOAL_DIST) endGame(true);
+  if(!over && distFromVolcano > GOAL_DIST) endGame(true);
 
   updateHUD();
   renderFrame();
@@ -3464,8 +3502,8 @@ function resetGame(){
   health=100; visibility=100; distTraveled=START_DIST; elapsed=0; over=false;
   stamina=100; exhausted=false;
   score=0; nearMissCount=0; eruptionsSurvived=0; quizCorrectCount=0; lastNearMissAt=-99;
-  eruptionActive=false; nextEruptionAt=22; warningTimer=0; shakeAmt=0;
-  bombs.forEach(b=>scene.remove(b.mesh)); bombs=[];
+  eruptionActive=false; eruptGlow=0; nextEruptionAt=22; warningTimer=0; shakeAmt=0;
+  bombs.forEach(b=>scene.remove(b.mesh)); bombs=[]; pendingBombs=[];
   pumice.forEach(p=>scene.remove(p.mesh)); pumice=[];
   scorchPool.forEach(s=>{ s.active=false; s.mesh.visible=false; });
   CRUMBLE_PLATFORMS.forEach(p=>{ p.state='solid'; p.standTimer=0; p.shakeTimer=0; p.respawnTimer=0; p.mesh.visible=true; });
@@ -3478,7 +3516,7 @@ function resetGame(){
   nextFissureAt=8; nextOrbAt=10; nextBarikanAt=15; volcanoPower=1;
   boulders.forEach(b=>scene.remove(b.mesh)); boulders=[]; nextBoulderAt=18;
   quizOpen=false; studyCooldownUntil=0;
-  OBSTACLE_ZONES.forEach(ob=>{ ob.cleared=false; ob.reached=false; });
+  OBSTACLE_ZONES.forEach(ob=>{ ob.cleared=false; ob.reached=false; ob.entered=false; });
   LOG_OBSTACLES.forEach(l=>{ l.cleared=false; });
   ziplineActive=false; ziplineT=0; ZIPLINES.forEach(z=>{ z.used=false; });
   swingActive=false; swingT=0; swingCooldownUntil=0; player.rotation.z=0;
@@ -3493,6 +3531,8 @@ function resetGame(){
   onsenEntered=false;
   ropeway.riderChair.visible=false;
   lastFootStep=0;
+  jumpTouch=false; sprintTouch=false; jumpPressedLast=false;
+  vignette.style.boxShadow='inset 0 0 0 0 rgba(255,0,0,0)';
   document.getElementById('quizModal').classList.remove('show');
   document.getElementById('studyPrompt').classList.remove('show');
   jumpY=0; jumpVel=0; grounded=true;
@@ -3519,6 +3559,7 @@ document.getElementById('retryBtn').addEventListener('click', (e)=>{
 });
 document.getElementById('muteBtn').addEventListener('click', (e)=>{
   const m = AudioSys.toggleMute();
+  e.target.blur();
   e.target.textContent = m ? '🔇' : '🔊';
 });
 
